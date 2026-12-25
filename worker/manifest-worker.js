@@ -68,30 +68,6 @@ async function listAllObjects(bucket) {
   return objects;
 }
 
-async function loadMetadataMap(bucket) {
-  const obj = await bucket.get('events.json');
-  if (!obj) return new Map();
-
-  try {
-    const parsed = await obj.json();
-    const list = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray(parsed?.events)
-        ? parsed.events
-        : [];
-    const map = new Map();
-    for (const item of list) {
-      if (item && typeof item.id === 'string') {
-        map.set(item.id, item);
-      }
-    }
-    return map;
-  } catch (err) {
-    console.error(JSON.stringify({ level: 'error', msg: 'Invalid events.json', error: String(err) }));
-    return new Map();
-  }
-}
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -113,17 +89,14 @@ export default {
     }
 
     const baseUrl = String(env.PUBLIC_BASE_URL || '').replace(/\/+$/, '');
-    const [objects, metadataMap] = await Promise.all([
-      listAllObjects(env.MEDIA_BUCKET),
-      loadMetadataMap(env.MEDIA_BUCKET),
-    ]);
+    const objects = await listAllObjects(env.MEDIA_BUCKET);
 
     const folders = new Map();
 
     for (const obj of objects) {
       const key = obj.key;
       const slashIdx = key.indexOf('/');
-      if (slashIdx === -1) continue; // Ignore root-level files such as events.json
+      if (slashIdx === -1) continue; // Ignore root-level files
 
       const folder = key.slice(0, slashIdx);
       const filename = key.slice(slashIdx + 1);
@@ -147,53 +120,39 @@ export default {
     const events = [];
 
     for (const [folder, files] of folders.entries()) {
-      const meta = metadataMap.get(folder) || {};
-      const photoMetaList = Array.isArray(meta.photos) ? meta.photos : [];
-      const photoMetaByFile = new Map();
-
-      for (const pm of photoMetaList) {
-        if (pm && typeof pm.filename === 'string') {
-          photoMetaByFile.set(pm.filename, pm);
-        }
-      }
-
-      // Preserve order from events.json when available, then sort remaining by filename
-      const orderedFiles = [...files].sort((a, b) => {
-        const idxA = photoMetaList.findIndex((p) => p.filename === a.filename);
-        const idxB = photoMetaList.findIndex((p) => p.filename === b.filename);
-        if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-        if (idxA !== -1) return -1;
-        if (idxB !== -1) return 1;
-        return a.filename.localeCompare(b.filename);
-      });
+      const orderedFiles = [...files].sort((a, b) => a.filename.localeCompare(b.filename));
 
       const photos = orderedFiles.map((file, idx) => {
-        const pm = photoMetaByFile.get(file.filename) || {};
-        const publicSrc = baseUrl ? `${baseUrl}/${encodeObjectKey(file.key)}` : `/${encodeObjectKey(file.key)}`;
+        const publicSrc = baseUrl
+          ? `${baseUrl}/${encodeObjectKey(file.key)}`
+          : `/${encodeObjectKey(file.key)}`;
+        const label = humanizeSlug(file.filename);
         return {
-          id: pm.id || `${folder}-${idx + 1}`,
+          id: `${folder}-${idx + 1}`,
           key: file.key,
           src: publicSrc,
-          alt: pm.alt || humanizeSlug(file.filename),
-          title: pm.title || humanizeSlug(file.filename),
-          description: pm.description || '',
-          aspectRatio: typeof pm.aspectRatio === 'number' ? pm.aspectRatio : 4 / 3,
+          alt: label,
+          title: label,
+          description: '',
+          aspectRatio: 4 / 3,
         };
       });
 
-      const fallbackDate = orderedFiles[0]?.uploaded || new Date().toISOString();
+      const earliestUpload = orderedFiles
+        .map((file) => file.uploaded)
+        .sort()[0] || new Date().toISOString();
 
       events.push({
         id: folder,
         folder,
-        date: meta.date || inferDateFromFolder(folder, fallbackDate),
-        title: meta.title || humanizeSlug(folder),
-        description: meta.description || '',
+        date: inferDateFromFolder(folder, earliestUpload),
+        title: humanizeSlug(folder),
+        description: '',
         photos,
       });
     }
 
-    events.sort((a, b) => a.date.localeCompare(b.date));
+    events.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
 
     const manifest = {
       generatedAt: new Date().toISOString(),

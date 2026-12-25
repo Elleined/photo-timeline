@@ -654,24 +654,27 @@
         ? window.TIMELINE_MANIFEST_URL.trim()
         : '';
 
-    if (manifestUrl) {
-      try {
-        const res = await fetch(manifestUrl, { headers: { Accept: 'application/json' } });
-        if (!res.ok) {
-          throw new Error(`Manifest request failed: ${res.status}`);
-        }
-        const payload = await res.json();
-        const remoteEvents = Array.isArray(payload)
-          ? payload
-          : Array.isArray(payload?.events)
-            ? payload.events
-            : [];
-        if (remoteEvents.length > 0) {
-          events = remoteEvents;
-        }
-      } catch (err) {
-        console.warn('Falling back to local TIMELINE_EVENTS:', err);
+    if (!manifestUrl) {
+      console.error('TIMELINE_MANIFEST_URL is not configured.');
+      renderTimeline();
+      return;
+    }
+
+    try {
+      const res = await fetch(manifestUrl, { headers: { Accept: 'application/json' } });
+      if (!res.ok) {
+        throw new Error(`Manifest request failed: ${res.status}`);
       }
+      const payload = await res.json();
+      const remoteEvents = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.events)
+          ? payload.events
+          : [];
+      events = remoteEvents;
+    } catch (err) {
+      console.error('Failed to load timeline manifest:', err);
+      events = [];
     }
 
     renderTimeline();
