@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const events = Array.isArray(window.TIMELINE_EVENTS) ? window.TIMELINE_EVENTS : [];
+  let events = Array.isArray(window.TIMELINE_EVENTS) ? window.TIMELINE_EVENTS : [];
   const viewport = document.getElementById('timeline-viewport');
   const eventsContainer = document.getElementById('timeline-events');
   const progressBar = document.getElementById('scroll-progress-bar');
@@ -648,6 +648,35 @@
     }, 140);
   });
 
+  async function bootTimeline() {
+    const manifestUrl =
+      typeof window.TIMELINE_MANIFEST_URL === 'string'
+        ? window.TIMELINE_MANIFEST_URL.trim()
+        : '';
+
+    if (manifestUrl) {
+      try {
+        const res = await fetch(manifestUrl, { headers: { Accept: 'application/json' } });
+        if (!res.ok) {
+          throw new Error(`Manifest request failed: ${res.status}`);
+        }
+        const payload = await res.json();
+        const remoteEvents = Array.isArray(payload)
+          ? payload
+          : Array.isArray(payload?.events)
+            ? payload.events
+            : [];
+        if (remoteEvents.length > 0) {
+          events = remoteEvents;
+        }
+      } catch (err) {
+        console.warn('Falling back to local TIMELINE_EVENTS:', err);
+      }
+    }
+
+    renderTimeline();
+  }
+
   // Boot
-  renderTimeline();
+  bootTimeline();
 })();
